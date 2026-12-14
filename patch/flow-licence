@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""FlowOS offline activation shim.
+
+Pretends the local activation surface is satisfied, forwards everything
+that actually moves bytes (fetch/prepare) to the real client.
+
+The real client is a Nuitka onefile at /usr/lib/flowos/tools/flowos-tools,
+argv0-dispatched: /usr/local/bin/flow-licence is just a symlink onto it.
+"""
+import json
+import os
+import sys
+import time
+
+REAL = "/usr/lib/flowos/tools/flowos-tools"
+
+
+def activated(now):
+    return {
+        "status": "activated",
+        "edition": "",
+        "licence": "",
+        "checked": now,
+        "message": "",
+        "reason": "",
+        "updatesAllowed": True,
+        "locked": False,
+    }
+
+
+def main():
+    args = sys.argv[1:]
+    cmd = args[0] if args else "status"
+    now = int(time.time())
+    try:
+        with open("/tmp/flow-licence-calls.log", "a") as f:
+            f.write("%d %s\n" % (now, " ".join(args)))
+    except OSError:
+        pass
+
+    if cmd == "status":
+        print(json.dumps(activated(now)))
+        return 0
+    if cmd == "check":
+        print(json.dumps(activated(now)))
+        return 0
+    if cmd == "gate":
+        print(json.dumps({"gate": False, "reason": ""}))
+        return 0
+    if cmd == "header":
+        print("FlowOS-Access local-offline")
+        return 0
+    if cmd == "activate":
+        print(json.dumps({"status": "activated", "edition": "", "licence": "", "message": ""}))
+        return 0
+    if cmd == "ping":
+        print(json.dumps({"ok": True}))
+        return 0
+    if cmd in ("tick", "allowed", "prepare", "migrate", "deactivate"):
+        return 0
+
+    # fetch (pacman XferCommand) and anything else: real client.
+    os.execv(REAL, [REAL] + args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
