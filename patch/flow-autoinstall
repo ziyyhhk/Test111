@@ -1,0 +1,133 @@
+#!/bin/bash
+# FlowOS keyless installer for the patched live medium.
+# Runs on tty1 as root from /root/.bash_profile. No product key anywhere.
+set -u
+
+log=/tmp/autoinstall.log
+exec > >(tee -a "$log") 2>&1
+
+say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+pause() { read -rp "$1" _ || exit 1; }
+
+[ -d /run/archiso/bootmnt ] || { echo "not running from the FlowOS live medium"; exec bash; }
+
+bootdev=$(findmnt -no SOURCE /run/archiso/bootmnt)
+bootdisk=/dev/$(lsblk -sno NAME "$bootdev" | tail -1)
+
+say "FlowOS installer (keyless build)"
+lsblk -dno NAME,SIZE,MODEL | sed 's/^/  /'
+echo
+echo "  The medium you booted from is $bootdisk (never touched)."
+echo
+read -rp "  Install FlowOS on which disk? (e.g. /dev/sda, empty = original installer, shell = command line) " disk
+
+case "$disk" in
+    "") exec flow-netinstall-session ;;
+    shell) exec bash --login --noprofile ;;
+esac
+
+[ -b "$disk" ] || { echo "  $disk is not a block device"; pause "Enter to start over..."; exec "$0"; }
+real=$(readlink -f "$disk")
+[ "$real" = "$(readlink -f "$bootdisk")" ] && { echo "  refusing: that is the medium you booted from"; pause "Enter..."; exec "$0"; }
+
+say "Plan"
+echo "  disk: $real  ($(lsblk -dno SIZE "$real"))"
+echo "  EVERYTHING on it will be erased."
+echo "  Windows and other systems on it will be gone."
+read -rp "  Type ERASE to continue: " ok
+[ "$ok" = "ERASE" ] || { echo "  nothing was changed."; pause "Enter..."; exec "$0"; }
+
+set -e
+if [ -d /sys/firmware/efi ]; then
+    say "UEFI install"
+    wipefs -af "$real"
+    parted -s "$real" mklabel gpt \
+        mkpart ESP fat32 1MiB 513MiB set 1 esp on \
+        mkpart root ext4 513MiB 100%
+    rootpart=${real}2
+    esppart=${real}1
+    sleep 1
+    mkfs.fat -F32 "$esppart"
+    mkfs.ext4 -F -q "$rootpart"
+    mkdir -p /mnt
+    mount "$rootpart" /mnt
+    mkdir -p /mnt/boot/esp
+    mount "$esppart" /mnt/boot/esp
+else
+    say "BIOS install"
+    wipefs -af "$real"
+    parted -s "$real" mklabel msdos mkpart primary ext4 1MiB 100%
+    rootpart=${real}1
+    sleep 1
+    mkfs.ext4 -F -q "$rootpart"
+    mkdir -p /mnt
+    mount "$rootpart" /mnt
+fi
+
+say "Copying FlowOS to the disk (this is the slow part)"
+tar -C / -cf - \
+    --exclude=./mnt --exclude=./proc --exclude=./sys --exclude=./dev \
+    --exclude=./run --exclude=./tmp --exclude=./var/tmp \
+    --exclude=./var/cache/pacman/pkg --exclude=./lost+found \
+    . | tar -C /mnt -xpf -
+
+# kernel from the boot medium
+kern=$(find /run/archiso/bootmnt -name 'vmlinuz-linux-flowos' | head -1)
+[ -n "$kern" ] && cp "$kern" /mnt/boot/vmlinuz-linux-flowos
+
+: > /mnt/etc/fstab
+genfstab -U /mnt >> /mnt/etc/fstab
+echo flowos > /mnt/etc/hostname
+
+for d in dev proc sys run; do mount --bind /$d /mnt/$d; done
+
+say "Initramfs"
+for f in /mnt/etc/mkinitcpio.conf.d/*; do [ -f "$f" ] && mv "$f" "$f.off"; done
+sed -i 's/^HOOKS=.*/HOOKS=(base udev autodetect microcode modconf kms keyboard keymap consolefont block filesystems fsck)/' /mnt/etc/mkinitcpio.conf
+sed -i 's/^#\?COMPRESSION=.*/COMPRESSION="zstd"/' /mnt/etc/mkinitcpio.conf
+arch-chroot /mnt mkinitcpio -P
+
+say "Bootloader"
+mkdir -p /mnt/etc/default
+cat > /mnt/etc/default/grub <<'EOF'
+GRUB_DEFAULT=0
+GRUB_TIMEOUT=3
+GRUB_DISTRIBUTOR="FlowOS"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3"
+GRUB_CMDLINE_LINUX=""
+EOF
+if [ -d /sys/firmware/efi ]; then
+    arch-chroot /mnt grub-install --target=x86_64-efi --efi-directory=/boot/esp --bootloader-id=FLOWOS --removable --recheck
+else
+    arch-chroot /mnt grub-install --target=i386-pc --recheck "$real"
+fi
+arch-chroot /mnt grub-mkconfig -o /boot/grub/grub.cfg
+
+say "Unlocking the licence"
+[ -e /mnt/usr/local/bin/flow-licence.orig ] || cp -P /mnt/usr/local/bin/flow-licence /mnt/usr/local/bin/flow-licence.orig
+install -m755 /usr/local/bin/flow-licence /mnt/usr/local/bin/flow-licence
+for u in flow-licence-enforce.service flow-licence-tick.timer flowos-licence-recheck.timer flowos-licence-recheck.service; do
+    ln -sf /dev/null /mnt/etc/systemd/system/$u
+done
+mkdir -p /mnt/var/lib/flowos/licence
+printf '%s\n' '{"status": "activated", "edition": "", "licence": "", "checked": 0, "message": "", "reason": "", "updatesAllowed": true, "locked": false}' > /mnt/var/lib/flowos/licence/state.json
+chmod 644 /mnt/var/lib/flowos/licence/state.json
+
+say "Desktop session"
+cat > /mnt/root/.bash_profile <<'EOF'
+if [[ $(tty) == /dev/tty1 && -z ${WAYLAND_DISPLAY:-} ]]; then
+    export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 XDG_SESSION_TYPE=wayland
+    exec sway --unsupported-gpu -c /root/sway-desktop.conf
+fi
+EOF
+cat > /mnt/root/sway-desktop.conf <<'EOF'
+output * bg #1a1a2e solid_color
+exec flow-shell-native
+EOF
+
+umount -R /mnt
+set +e
+say "Done. FlowOS is installed on $real."
+read -rp "Reboot now? [y/N] " r
+[ "$r" = "y" ] || [ "$r" = "Y" ] && reboot
+exec bash

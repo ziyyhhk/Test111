@@ -6,11 +6,13 @@ usage:
   python serial.py raw <hex>         send raw bytes
   python serial.py read [seconds]    just drain and print
 """
+import os
 import socket
 import sys
 import time
 
-HOST, PORT = "127.0.0.1", 4555
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("SERIAL_PORT", "4555"))
 
 
 def drain(sock, idle=1.0, total=120.0, until=None):

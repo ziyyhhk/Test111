@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Send one HMP command to the QEMU monitor and print the reply."""
+import os
 import socket
 import sys
 import time
 
-HOST, PORT = "127.0.0.1", 4556
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("MON_PORT", "4556"))
 
 
 def main():
