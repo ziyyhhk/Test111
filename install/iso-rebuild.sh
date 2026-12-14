@@ -47,20 +47,9 @@ fi
 EOF
 
 # --- new squashfs ---
-mksquashfs /merged /scratch/airootfs.sfs -comp zstd -noappend -quiet
+mksquashfs /merged /scratch/airootfs.sfs -comp zstd -Xcompression-level 6 -noappend -quiet
 
 # checksum file in the medium's own format
 hex=$(sha512sum /scratch/airootfs.sfs | cut -d' ' -f1)
 sed -E "s/[0-9a-f]{128}/$hex/" /run/archiso/bootmnt/flowos/x86_64/airootfs.sha512 > /scratch/airootfs.sha512
-
-# --- clone the ISO with the two files replaced (keeps all boot structures) ---
-rm -f /scratch/FlowOS-26.12-keyless.iso
-xorriso -indev /dev/sr0 -outdev /scratch/FlowOS-26.12-keyless.iso \
-    -map /scratch/airootfs.sfs /flowos/x86_64/airootfs.sfs \
-    -map /scratch/airootfs.sha512 /flowos/x86_64/airootfs.sha512
-
-ls -la /scratch/FlowOS-26.12-keyless.iso
-
-# --- send it home ---
-curl -s -T /scratch/FlowOS-26.12-keyless.iso http://10.0.2.2:8090/FlowOS-26.12-keyless.iso
-echo ISO_DONE
+echo SFS_DONE

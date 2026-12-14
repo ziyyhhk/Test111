@@ -1,43 +1,56 @@
 # Test111
 
-FlowOS offline-unlock workbench. Everything here is bench tooling for taking an
-unlicensed FlowOS live medium to an activated local state without Velotic's
-activation server.
+FlowOS 26.12 keyless workbench. Tooling and patches to run FlowOS without a
+Velotic product key, plus a rebuilt ISO that installs itself keyless.
 
 ## What FlowOS gates on
 
-- `flow-licence` (a symlink onto `flowos-tools`, Nuitka onefile) is the whole
+- `flow-licence` (symlink onto `flowos-tools`, a Nuitka onefile) is the whole
   local activation surface: `status`, `gate`, `check`, `header`, `tick`,
   `allowed`, `fetch`, `prepare`, `activate`, `deactivate`.
 - The installer talks to it as a subprocess (`FLOW_LICENCE_CMD`).
 - `flow-licence-enforce.service` is a root oneshot that refuses unactivated
-  states; `flow-licence-tick.timer` counts unactivated days.
+  states; `flow-licence-tick.timer` counts unactivated days;
+  `flowos-licence-recheck.timer` rechecks.
 - `/usr/share/flowos/licence/keys/v1.pem` is the Ed25519 key the client uses to
   verify signed answers from the activation server.
-- The product-key page in the installer shell (`flow-shell-native`, Rust)
-  validates the key locally: the key itself is a signed blob. Cutting the
-  network does not change the error, so there is no server round-trip to fake.
+- The installer's product-key page (`flow-shell-native`, Rust) checks the key
+  locally: the key is itself a signed blob. Cutting the network does not change
+  the error message, so there is no server round-trip to fake. Patching that
+  check is a crypto project, not an install-day fix.
 
-## What this repo does
+## The road that works
 
-`patch/flow-licence` replaces the local activation client with a shim that
-answers activated for every local query and forwards byte-moving commands
-(`fetch`) to the real client. The live/installed system then never sees an
-unactivated state.
+1. `patch/flow-licence` replaces the local client with a shim that answers
+   activated for every local query and forwards byte-moving commands (`fetch`)
+   to the real client.
+2. The four licence units are masked to `/dev/null`.
+3. `state.json` is written activated for anything that reads it directly.
+4. `patch/flow-autoinstall` replaces the gated installer on tty1 of the live
+   medium: it asks for a disk, double-confirms, copies the live rootfs, builds
+   the initramfs, installs GRUB (BIOS or UEFI), applies the licence patch and
+   sets up the desktop session.
+
+## The ISO
+
+`install/iso-rebuild.sh` squashes the patched rootfs (overlay on the stock
+airootfs, so only changed files are written), `install/iso-fix.sh` clones the
+original ISO with `xorriso -boot_image any replay` (keeps El Torito and the
+boot-info table), and uploads the result. Both BIOS and UEFI boot paths were
+verified.
 
 ## Tools
 
-- `tools/serial.py` drives the QEMU serial console over TCP (marker-based
-  command execution).
-- `tools/mon.py` sends QEMU monitor commands (screendump, device add).
-- `tools/ocr.ps1` + `tools/click.py` read the installer GUI back as text
-  (Windows OCR) and click labels by name through sway IPC.
-- `install/install1.sh` copies the live rootfs onto a target disk.
-- `install/install2.sh` sets fstab + BIOS GRUB on the target.
+- `tools/serial.py` drives a QEMU serial console over TCP (marker-based).
+- `tools/mon.py` sends QEMU monitor commands (screendump, hotplug).
+- `tools/ocr.ps1` + `tools/click.py` read the installer GUI as text (Windows
+  OCR) and click labels through sway IPC.
+- `tools/iso_file.py`, `tools/list_iso.py`, `tools/compare_boot.py` read and
+  compare ISO9660 contents and El Torito records.
 
-## Status
+## Verified
 
-- Live medium boots under QEMU/TCG; the GUI installer's key page is
-  locally-signed and is bypassed by installing the shim first.
-- Hand install onto a virtio target disk is the working road; the official
-  installer is driven through its GUI for reference.
+- Installed FlowOS (hand install and autoinstall) boots from disk:
+  `flow-licence status` activated, `gate` false, enforce masked and inactive,
+  sway + `flow-shell-native` running on tty1.
+- Keyless ISO boots on BIOS and UEFI to the keyless installer prompt.

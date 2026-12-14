@@ -79,6 +79,8 @@ kern=$(find /run/archiso/bootmnt -name 'vmlinuz-linux-flowos' | head -1)
 genfstab -U /mnt >> /mnt/etc/fstab
 echo flowos > /mnt/etc/hostname
 
+mkdir -p /mnt/dev /mnt/proc /mnt/sys /mnt/run /mnt/tmp /mnt/mnt
+chmod 1777 /mnt/tmp
 for d in dev proc sys run; do mount --bind /$d /mnt/$d; done
 
 say "Initramfs"
