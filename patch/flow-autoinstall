@@ -124,7 +124,7 @@ fi
 EOF
 cat > /mnt/root/sway-desktop.conf <<'EOF'
 output * bg #1a1a2e solid_color
-exec flow-shell-native
+exec env FLOW_NATIVE_PARTS="desktop bar dock" flow-shell-native
 EOF
 
 umount -R /mnt
