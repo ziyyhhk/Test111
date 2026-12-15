@@ -7,6 +7,7 @@ usage:
   python click.py "continue"       click the first OCR line containing the text
   python click.py -x 640 -y 525    click exact coordinates
 """
+import os
 import socket
 import subprocess
 import sys
@@ -14,7 +15,8 @@ import time
 
 from PIL import Image
 
-MON_HOST, MON_PORT = "127.0.0.1", 4556
+MON_HOST = "127.0.0.1"
+MON_PORT = int(os.environ.get("MON_PORT", "4556"))
 SWAYSOCK = "/run/user/0/sway-ipc.0.10697.sock"
 WORKDIR = r"C:\Users\akira\flowos"
 
@@ -61,10 +63,11 @@ def ocr(png):
 
 def click(x, y):
     cmd = (
-        "export SWAYSOCK=%s; swaymsg seat - cursor set %d %d; "
+        "export SWAYSOCK=$(ls /run/user/0/sway-ipc.0.* 2>/dev/null | head -1); "
+        "swaymsg seat - cursor set %d %d; "
         "swaymsg seat - cursor press button1; "
         "swaymsg seat - cursor release button1"
-        % (SWAYSOCK, x, y)
+        % (x, y)
     )
     subprocess.run(
         ["python", "serial.py", "run", cmd, "60"],

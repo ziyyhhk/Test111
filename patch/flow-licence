@@ -51,7 +51,37 @@ def main():
         print("FlowOS-Access local-offline")
         return 0
     if cmd == "activate":
-        print(json.dumps({"status": "activated", "edition": "", "licence": "", "message": ""}))
+        # the installer runs: activate --no-disk --root /run/flowos-licence
+        # the real client writes ticket/device.key/state.json under
+        # DIR/var/lib/flowos/licence; do the same so the shell finds them.
+        root = "/"
+        if "--root" in args:
+            i = args.index("--root")
+            if i + 1 < len(args):
+                root = args[i + 1]
+        d = os.path.join(root, "var/lib/flowos/licence")
+        try:
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "state.json"), "w") as f:
+                json.dump(activated(now), f)
+            ticket = {
+                "payload": "c3R1Yg==",
+                "edition": "",
+                "issued": now,
+                "hardware": "",
+                "act": "stub",
+            }
+            with open(os.path.join(d, "ticket"), "w") as f:
+                json.dump(ticket, f)
+            os.chmod(os.path.join(d, "ticket"), 0o600)
+            with open(os.path.join(d, "device.key"), "w") as f:
+                f.write("-----BEGIN PRIVATE KEY-----\nstub\n-----END PRIVATE KEY-----\n")
+            os.chmod(os.path.join(d, "device.key"), 0o600)
+        except OSError as e:
+            print("activate: %s" % e, file=sys.stderr)
+        answer = activated(now)
+        answer.update({"status": "ok", "activated": True, "ok": True})
+        print(json.dumps(answer))
         return 0
     if cmd == "ping":
         print(json.dumps({"ok": True}))
